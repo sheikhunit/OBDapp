@@ -245,12 +245,20 @@ function send(cmd,ms=4000){
 }
 const clean=t=>t.replace(/SEARCHING\.\.\./g,'').replace(/[\s>]/g,'').toUpperCase();
 
+const SVCS=[0xfff0,0xffe0,0x18f0,0xae00,0xff00,'6e400001-b5a3-f393-e0a9-e50e24dcca9e','e7810a71-73ae-499d-8c15-faa9aef0c3f2'];
+async function pickDevice(){
+  try{return await navigator.bluetooth.requestDevice({acceptAllDevices:true,optionalServices:SVCS})}
+  catch(e){
+    if(e&&e.name==='NotFoundError')throw e;
+    return await navigator.bluetooth.requestDevice({filters:[{services:[0xfff0]},{services:[0x18f0]},{services:[0xffe0]},{namePrefix:'OBD'},{namePrefix:'VEEPEAK'},{namePrefix:'Veepeak'},{namePrefix:'V-LINK'}],optionalServices:SVCS});
+  }
+}
 async function connect(){
   if(!navigator.bluetooth){setStatus('Open this page in the Bluefy browser','err');return}
   let step='choosing adapter';
   try{
     setStatus('Choose your adapter…');
-    dev=await navigator.bluetooth.requestDevice({acceptAllDevices:true,optionalServices:[0xfff0,0xffe0,0x18f0,0xae00,0xff00,'6e400001-b5a3-f393-e0a9-e50e24dcca9e','e7810a71-73ae-499d-8c15-faa9aef0c3f2']});
+    dev=await pickDevice();
     dev.addEventListener('gattserverdisconnected',()=>{if(on){on=false;noFlash();setStatus('Disconnected','err');$('btn').textContent='Connect';$('dtc').disabled=true}});
     setStatus('Connecting…');step='connecting';
     const srv=await dev.gatt.connect();
@@ -282,7 +290,8 @@ async function connect(){
     setStatus(sup.length+' readings available','on');
     poll();
   }catch(e){
-    const m=(e&&(e.message||e.name))||(typeof e==='string'?e:'')||'unknown';
+    let m=e?(e.message||e.name||(typeof e==='string'?e:'')||JSON.stringify(e)||''):'';
+    if(!m||m==='{}')m='Bluefy gave no details. Check iPhone Settings > Bluefy > Bluetooth is on';
     setStatus(e&&e.name==='NotFoundError'?'Cancelled':'Failed at '+step+': '+m,'err');
   }
 }
