@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>OBD Dash</title>
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.css">
 <style>
 :root{--bg:#101112;--card:#191b1d;--line:#272a2d;--txt:#f1ece2;--mut:#8b8a85;--acc:#ffa726;--ok:#7bd88f;--bad:#ff6b5e}
 *{box-sizing:border-box;margin:0;font-variant-numeric:tabular-nums}
@@ -47,8 +47,9 @@ input{width:78px;font:inherit;font-size:16px;color:var(--txt);background:var(--c
 .note{color:var(--mut);font-size:12px;margin-bottom:12px;line-height:1.4}
 .page.mapp{display:block;position:relative;overflow:hidden;border-radius:14px;border:1px solid var(--line);background:var(--card)}
 #map{position:absolute;inset:0;touch-action:pan-x}
-.leaflet-container{touch-action:pan-x!important;background:#14161a}
-.leaflet-tile-pane{filter:invert(1) hue-rotate(180deg) brightness(.95) contrast(.9) saturate(.6)}
+#map canvas{filter:invert(1) hue-rotate(180deg) brightness(.92) contrast(.95);touch-action:pan-x}
+.me{width:24px;height:24px;background:#ffa726;clip-path:polygon(50% 0,100% 100%,50% 72%,0 100%)}
+.maplibregl-ctrl-attrib{font-size:10px}
 #mapgo{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:1000}
 .lim{position:absolute;left:10px;top:10px;z-index:1000;width:58px;height:58px;border-radius:50%;background:#fff;border:6px solid #e03a30;color:#111;font-size:26px;font-weight:700;display:flex;align-items:center;justify-content:center}
 .lim.nsl{font-size:15px}.lim.over{color:#e03a30}
@@ -56,7 +57,7 @@ input{width:78px;font:inherit;font-size:16px;color:var(--txt);background:var(--c
 #camwarn{position:absolute;right:10px;top:10px;z-index:1000;background:#ff6b5e;color:#1a0a08;border-radius:10px;padding:8px 12px;font-weight:600;display:none}
 .zoom{position:absolute;right:10px;bottom:84px;z-index:1000;display:flex;flex-direction:column;gap:6px}
 .zoom button{width:40px;padding:6px 0;font-size:20px}
-.cam{background:#ff6b5e;border:3px solid #fff;border-radius:50%}
+.cam{width:18px;height:18px;background:#ff6b5e;border:3px solid #fff;border-radius:50%}
 </style>
 </head>
 <body>
@@ -101,7 +102,7 @@ input{width:78px;font:inherit;font-size:16px;color:var(--txt);background:var(--c
 </div>
 <div id="dots"></div>
 
-<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
 <script>
 // id, name, unit, decimals, decoder(a,b,c,d), fast?
 const DEF=[
@@ -366,9 +367,16 @@ function saveSet(){
 $('rl').onchange=saveSet;$('pp').onchange=saveSet;
 
 // ---- Live map ----
-let map=null,me=null,camLayer=null,zoomL=16,lastLook=null,lastCam=null,cams=[],curLimit=null;
-const OVP='https://overpass-api.de/api/interpreter?data=';
+let map=null,meM=null,camMarks=[],zoomL=16,lastLook=null,lookFail=false,lastCam=null,lastPos=null,bearing=0,haveBrg=false,cams=[],curLimit=null,roadTxt='',camTxt='';
+const OVP=['https://overpass-api.de/api/interpreter?data=','https://overpass.kumi.systems/api/interpreter?data='];
+async function ovp(q){
+  for(const u of OVP){
+    try{const r=await fetch(u+encodeURIComponent(q));if(r.ok)return await r.json()}catch(e){}
+  }
+  throw new Error('overpass');
+}
 function hav(a,b,c,d){const R=6371000,r=Math.PI/180,x=(c-a)*r,y=(d-b)*r,h=Math.sin(x/2)**2+Math.cos(a*r)*Math.cos(c*r)*Math.sin(y/2)**2;return 2*R*Math.asin(Math.sqrt(h))}
+function brg(a,b,c,d){const r=Math.PI/180,y=Math.sin((d-b)*r)*Math.cos(c*r),x=Math.cos(a*r)*Math.sin(c*r)-Math.sin(a*r)*Math.cos(c*r)*Math.cos((d-b)*r);return (Math.atan2(y,x)/r+360)%360}
 function segD(la,lo,g){
   const k=Math.cos(la*Math.PI/180),px=lo*111320*k,py=la*110540;let m=1e9;
   for(let i=0;i<g.length-1;i++){
@@ -384,56 +392,64 @@ function parseLimit(v){
   const n=parseInt(v);if(isNaN(n))return null;
   return /mph/i.test(v)?n:Math.round(n*0.621371/5)*5;
 }
+function roadBar(){$('road').textContent=[roadTxt,camTxt].filter(Boolean).join(' · ')||'Waiting for GPS…'}
 function startMap(){
   if(map)return;
-  if(!window.L){$('road').textContent='Map library did not load. Needs mobile data.';return}
+  if(!window.maplibregl){$('road').textContent='Map library did not load. Needs mobile data.';return}
   if(!navigator.geolocation){$('road').textContent='Location is not available in this browser';return}
-  $('mapgo').style.display='none';$('road').textContent='Finding your location…';
-  map=L.map('map',{zoomControl:false,dragging:false,touchZoom:false,doubleClickZoom:false,scrollWheelZoom:false,boxZoom:false,keyboard:false}).setView([54,-2],6);
-  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap'}).addTo(map);
-  camLayer=L.layerGroup().addTo(map);
-  me=L.circleMarker([0,0],{radius:8,color:'#101112',weight:2,fillColor:'#ffa726',fillOpacity:1}).addTo(map);
-  setTimeout(()=>map.invalidateSize(),200);
-  navigator.geolocation.watchPosition(onPos,e=>{$('road').textContent='Location: '+(e.message||'not allowed')},{enableHighAccuracy:true,maximumAge:2000,timeout:20000});
+  $('mapgo').style.display='none';$('road').textContent='Waiting for GPS… (go outdoors if indoors)';
+  map=new maplibregl.Map({container:'map',style:'https://tiles.openfreemap.org/styles/liberty',center:[-2,54],zoom:5,interactive:false,attributionControl:{compact:true}});
+  const el=document.createElement('div');el.className='me';
+  meM=new maplibregl.Marker({element:el,pitchAlignment:'map',rotationAlignment:'map'}).setLngLat([-2,54]).addTo(map);
+  setTimeout(()=>map.resize(),200);
+  navigator.geolocation.getCurrentPosition(onPos,gpsErr,{enableHighAccuracy:false,timeout:15000,maximumAge:60000});
+  navigator.geolocation.watchPosition(onPos,gpsErr,{enableHighAccuracy:true,maximumAge:1000,timeout:30000});
+}
+function gpsErr(e){
+  roadTxt='';camTxt='';
+  $('road').textContent=e.code===1?'Location blocked. Allow it in iPhone Settings > Bluefy > Location':e.code===3?'No GPS fix yet. Try outdoors with a clear sky.':'Location unavailable: '+(e.message||'unknown');
 }
 function onPos(p){
-  const la=p.coords.latitude,lo=p.coords.longitude,now=Date.now();
-  me.setLatLng([la,lo]);map.setView([la,lo],zoomL,{animate:true,duration:.5});
-  if(!lastLook||(now-lastLook.t>8000&&hav(lastLook.la,lastLook.lo,la,lo)>40)){lastLook={t:now,la,lo};lookup(la,lo)}
+  const c=p.coords,la=c.latitude,lo=c.longitude,now=Date.now();
+  let hd=(c.heading!=null&&!isNaN(c.heading)&&c.speed>1.5)?c.heading:null;
+  if(hd==null&&lastPos&&hav(lastPos.la,lastPos.lo,la,lo)>8)hd=brg(lastPos.la,lastPos.lo,la,lo);
+  if(hd!=null){bearing=hd;haveBrg=true}
+  if(!lastPos||hav(lastPos.la,lastPos.lo,la,lo)>8)lastPos={la,lo};
+  meM.setLngLat([lo,la]);
+  map.easeTo({center:[lo,la],bearing:bearing,pitch:50,zoom:zoomL,duration:800,padding:{top:Math.round($('map').clientHeight*0.4),bottom:0,left:0,right:0}});
+  if(!lastLook||(now-lastLook.t>8000&&(lookFail||hav(lastLook.la,lastLook.lo,la,lo)>40))){lastLook={t:now,la,lo};lookup(la,lo)}
   if(!lastCam||hav(lastCam.la,lastCam.lo,la,lo)>800){lastCam={la,lo};loadCams(la,lo)}
-  const mph=last['0D']!=null?last['0D']*0.621371:(p.coords.speed||0)*2.23694;
+  const mph=last['0D']!=null?last['0D']*0.621371:(c.speed||0)*2.23694;
   $('lim').classList.toggle('over',typeof curLimit==='number'&&mph>curLimit+0.5);
-  camAlert(la,lo,p.coords.heading,p.coords.speed);
+  camAlert(la,lo);
 }
 async function lookup(la,lo){
   try{
-    const j=await (await fetch(OVP+encodeURIComponent('[out:json][timeout:8];way(around:25,'+la+','+lo+')["highway"];out geom;'))).json();
+    const j=await ovp('[out:json][timeout:8];way(around:25,'+la+','+lo+')["highway"];out geom;');
+    lookFail=false;
     let best=null,bd=1e9;
     (j.elements||[]).forEach(e=>{if(!e.geometry)return;const d=segD(la,lo,e.geometry);if(d<bd){bd=d;best=e}});
-    if(!best)return;
+    if(!best){roadTxt='No road data here';curLimit=null;$('lim').textContent='–';roadBar();return}
     const t=best.tags||{},l=parseLimit(t.maxspeed);
     curLimit=l;$('lim').textContent=l==null?'–':l;$('lim').classList.toggle('nsl',l==='NSL');
-    $('road').textContent=[t.ref,t.name].filter(Boolean).join(' · ')||'Unnamed road';
-  }catch(e){}
+    roadTxt=[t.ref,t.name].filter(Boolean).join(' · ')||'Unnamed road';roadBar();
+  }catch(e){lookFail=true;roadTxt="Can't reach road data";roadBar()}
 }
 async function loadCams(la,lo){
   try{
-    const q='[out:json][timeout:10];(node(around:2500,'+la+','+lo+')["highway"="speed_camera"];node(around:2500,'+la+','+lo+')["enforcement"="maxspeed"];);out;';
-    const j=await (await fetch(OVP+encodeURIComponent(q))).json();
-    camLayer.clearLayers();
+    const j=await ovp('[out:json][timeout:10];(node(around:2500,'+la+','+lo+')["highway"="speed_camera"];node(around:2500,'+la+','+lo+')["enforcement"="maxspeed"];);out;');
+    camMarks.forEach(m=>m.remove());camMarks=[];
     cams=(j.elements||[]).map(e=>({la:e.lat,lo:e.lon}));
-    cams.forEach(c=>L.marker([c.la,c.lo],{icon:L.divIcon({className:'cam',iconSize:[18,18]})}).addTo(camLayer));
-  }catch(e){}
+    cams.forEach(c=>{const d=document.createElement('div');d.className='cam';camMarks.push(new maplibregl.Marker({element:d}).setLngLat([c.lo,c.la]).addTo(map))});
+    camTxt=cams.length+' cameras within 1.5 mi';roadBar();
+  }catch(e){camTxt="Can't load cameras";roadBar()}
 }
-function camAlert(la,lo,hd,sp){
+function camAlert(la,lo){
   let best=null;
   cams.forEach(c=>{
     const d=hav(la,lo,c.la,c.lo);if(d>600)return;
-    if(hd!=null&&sp>2){
-      const b=Math.atan2((c.lo-lo)*Math.cos(la*Math.PI/180),c.la-la)*180/Math.PI;
-      const diff=Math.abs(((b-hd+540)%360)-180);if(diff>70)return;
-    }
-    if(!best||d<best)best=d;
+    if(haveBrg){const diff=Math.abs(((brg(la,lo,c.la,c.lo)-bearing+540)%360)-180);if(diff>70)return}
+    if(best==null||d<best)best=d;
   });
   const el=$('camwarn');
   if(best==null){el.style.display='none';return}
@@ -442,8 +458,8 @@ function camAlert(la,lo,hd,sp){
   el.style.display='block';
 }
 $('mapgo').onclick=startMap;
-$('zi').onclick=()=>{zoomL=Math.min(18,zoomL+1);if(map)map.setZoom(zoomL)};
-$('zo').onclick=()=>{zoomL=Math.max(13,zoomL-1);if(map)map.setZoom(zoomL)};
+$('zi').onclick=()=>{zoomL=Math.min(18,zoomL+1);if(map)map.easeTo({zoom:zoomL,duration:300})};
+$('zo').onclick=()=>{zoomL=Math.max(13,zoomL-1);if(map)map.easeTo({zoom:zoomL,duration:300})};
 loadSet();dots();
 </script>
 </body>
