@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>BLE test</title>
+<style>body{background:#111;color:#eee;font:16px system-ui;padding:16px}button{display:block;width:100%;font:inherit;padding:14px;margin:8px 0;border-radius:10px;border:1px solid #333;background:#1c1e20;color:#eee}#o{white-space:pre-wrap;font:13px ui-monospace,monospace;margin:12px 0;color:#bbb}</style></head>
+<body><h3>Bluetooth test</h3>
+<button id="a">A: scan all devices</button>
+<button id="b">B: scan all + OBD services</button>
+<button id="c">C: scan by adapter name</button>
+<button id="d">D: scan all + short service codes</button>
+<div id="o"></div>
+<script>
+const $=i=>document.getElementById(i),log=t=>{$('o').textContent+=t+'\n'};
+const U=s=>'0000'+s+'-0000-1000-8000-00805f9b34fb';
+const S=[U('fff0'),U('ffe0'),U('18f0'),U('ae00'),U('ff00'),'6e400001-b5a3-f393-e0a9-e50e24dcca9e'];
+const desc=e=>e?[e.name,e.message,e.code,String(e)].filter(Boolean).join(' | '):'undefined error';
+log('Bluetooth API: '+(navigator.bluetooth?'yes':'NO')+' | secure page: '+isSecureContext);
+async function run(name,opts){
+  log('\n'+name+'...');
+  try{
+    const d=await navigator.bluetooth.requestDevice(opts);
+    log('Picked: '+d.name);
+    const g=await d.gatt.connect();log('Connected');
+    let sv=[];try{sv=await g.getPrimaryServices()}catch(e){log('Services failed: '+desc(e))}
+    for(const s of sv){log('Service '+s.uuid);try{for(const c of await s.getCharacteristics()){const p=c.properties;log('   '+c.uuid+'  '+['read','write','writeWithoutResponse','notify','indicate'].filter(k=>p[k]).join(','))}}catch(e){log('   characteristics failed: '+desc(e))}}
+    try{g.disconnect()}catch(e){}
+  }catch(e){log('FAILED: '+desc(e))}
+}
+$('a').onclick=()=>run('A',{acceptAllDevices:true});
+$('b').onclick=()=>run('B',{acceptAllDevices:true,optionalServices:S});
+$('c').onclick=()=>run('C',{filters:[{namePrefix:'OBD'},{namePrefix:'VEEPEAK'},{namePrefix:'Veepeak'}],optionalServices:S});
+$('d').onclick=()=>run('D',{acceptAllDevices:true,optionalServices:[0xfff0,0xffe0,0x18f0]});
+</script></body></html>

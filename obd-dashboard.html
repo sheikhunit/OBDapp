@@ -245,12 +245,12 @@ function send(cmd,ms=4000){
 }
 const clean=t=>t.replace(/SEARCHING\.\.\./g,'').replace(/[\s>]/g,'').toUpperCase();
 
-const SVCS=[0xfff0,0xffe0,0x18f0,0xae00,0xff00,'6e400001-b5a3-f393-e0a9-e50e24dcca9e','e7810a71-73ae-499d-8c15-faa9aef0c3f2'];
+const SVCS=['0000fff0-0000-1000-8000-00805f9b34fb','0000ffe0-0000-1000-8000-00805f9b34fb','000018f0-0000-1000-8000-00805f9b34fb','0000ae00-0000-1000-8000-00805f9b34fb','0000ff00-0000-1000-8000-00805f9b34fb','6e400001-b5a3-f393-e0a9-e50e24dcca9e','e7810a71-73ae-499d-8c15-faa9aef0c3f2'];
 async function pickDevice(){
   try{return await navigator.bluetooth.requestDevice({acceptAllDevices:true,optionalServices:SVCS})}
   catch(e){
     if(e&&e.name==='NotFoundError')throw e;
-    return await navigator.bluetooth.requestDevice({filters:[{services:[0xfff0]},{services:[0x18f0]},{services:[0xffe0]},{namePrefix:'OBD'},{namePrefix:'VEEPEAK'},{namePrefix:'Veepeak'},{namePrefix:'V-LINK'}],optionalServices:SVCS});
+    return await navigator.bluetooth.requestDevice({filters:[{services:['0000fff0-0000-1000-8000-00805f9b34fb']},{services:['000018f0-0000-1000-8000-00805f9b34fb']},{services:['0000ffe0-0000-1000-8000-00805f9b34fb']},{namePrefix:'OBD'},{namePrefix:'VEEPEAK'},{namePrefix:'Veepeak'},{namePrefix:'V-LINK'}],optionalServices:SVCS});
   }
 }
 async function connect(){
@@ -265,7 +265,7 @@ async function connect(){
     step='finding services';
     let svcs=[];
     try{svcs=await srv.getPrimaryServices()}catch(e){}
-    if(!svcs.length){for(const u of[0xfff0,0xffe0,0x18f0,0xae00,0xff00,'6e400001-b5a3-f393-e0a9-e50e24dcca9e']){try{svcs.push(await srv.getPrimaryService(u))}catch(e){}}}
+    if(!svcs.length){for(const u of SVCS){try{svcs.push(await srv.getPrimaryService(u))}catch(e){}}}
     if(!svcs.length)throw new Error('no services found');
     step='reading characteristics';
     tx=rx=null;
